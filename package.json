@@ -1,0 +1,17 @@
+{
+  "name": "akin-kuyumculuk-fiyat",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "local": "node src/kurulum.js && node --env-file=.env src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4",
+    "ws": "^8.23.2"
+  }
+}

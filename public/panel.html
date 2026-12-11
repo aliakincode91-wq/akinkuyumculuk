@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Fiyat Paneli</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f2ea;color:#2a2416;font:16px/1.4 "Segoe UI",Roboto,Arial,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 110px}h1{font-size:24px;margin:0 0 4px}p{margin:0 0 16px;color:#665c45}
+[hidden]{display:none!important}
+input,select,button{font:inherit;padding:7px 9px;border:1px solid #b9ae94;border-radius:6px;background:#fff;color:inherit}
+button{background:#8a6100;border-color:#8a6100;color:#fff;font-weight:600;cursor:pointer;padding:9px 18px}button.ikincil{background:#fff;color:#6d4d00}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid #3b7ddd;outline-offset:1px}
+#giris{max-width:340px;margin:12vh auto 0}#giris input{width:100%;margin:6px 0 12px}
+.kart{background:#fff;border:1px solid #ded5c0;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.ust{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:8px}.ust input[type=text]{font-weight:700;width:170px}
+.satir{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 0}.satir b{width:52px}.satir input{width:100px}
+.sonuc{margin-left:auto;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;min-width:110px;text-align:right}
+.kucuk{color:#665c45;font-size:14px;font-variant-numeric:tabular-nums;min-width:120px}
+#alt{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ded5c0;padding:12px 16px;display:flex;gap:12px;align-items:center;justify-content:flex-end}
+#mesaj{margin-right:auto}.hata{color:#a11d14;font-weight:600}.ok{color:#1c6b38;font-weight:600}
+</style></head><body><main>
+<form id="giris" hidden><h1>Fiyat Paneli</h1><label for="sifre">Şifre</label><input id="sifre" type="password" autocomplete="current-password" required><button>Giriş yap</button><div id="gh" class="hata" role="alert"></div></form>
+<div id="panel" hidden><h1>Fiyat ayarları</h1>
+<p>Fiyat = Harem fiyatı × çarpan + eklenecek TL. Sağdaki tutar, kaydedince ekranda çıkacak fiyattır. <span id="dd"></span></p>
+<div class="kart"><label>Dükkân adı <input id="dukkan" type="text" maxlength="60"></label></div>
+<div id="liste"></div></div></main>
+<div id="alt" hidden><span id="mesaj" role="status"></span><button class="ikincil" id="geri" disabled>Vazgeç</button><button id="kaydet" disabled>Kaydet</button></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const AD = { ALTIN:'Has Altın', KULCEALTIN:'Gram Altın', AYAR22:'22 Ayar', AYAR14:'14 Ayar', CEYREK_YENI:'Yeni Çeyrek', CEYREK_ESKI:'Eski Çeyrek', YARIM_YENI:'Yeni Yarım', YARIM_ESKI:'Eski Yarım', TEK_YENI:'Yeni Tam', TEK_ESKI:'Eski Tam', ATA_YENI:'Yeni Ata', ATA_ESKI:'Eski Ata', ATA5_YENI:'Yeni Ata 5', ATA5_ESKI:'Eski Ata 5', GREMESE_YENI:'Yeni Gremse', GREMESE_ESKI:'Eski Gremse' };
+let ayar = null, kaynak = {}, satirlar = [], degisti = false;
+const tl = (n) => n == null ? '–' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+function el(t, o, ...c) { const e = Object.assign(document.createElement(t), o); e.append(...c); return e; }
+async function api(yol, veri) {
+  const r = await fetch(yol, veri ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(veri) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { if (r.status === 401 && yol !== '/api/giris') goster(false); throw new Error(j.hata || 'Sunucuya ulaşılamadı'); }
+  return j;
+}
+function goster(giris) { $('giris').hidden = giris; $('panel').hidden = $('alt').hidden = !giris; if (!giris) $('sifre').focus(); }
+function isaretle(v) { degisti = v; $('kaydet').disabled = $('geri').disabled = !v; if (v) { $('mesaj').className = ''; $('mesaj').textContent = 'Kaydedilmemiş değişiklik var'; } }
+// Türkçe klavyede virgül de kabul edilir: 0,912 ve 0.912 aynıdır.
+const oku = (s) => { s = s.trim().replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN; };
+function sec(liste, deger, etiket, f) {
+  const s = el('select', { onchange: () => { f(s.value); isaretle(true); onizle(); } });
+  s.setAttribute('aria-label', etiket);
+  for (const [v, t] of liste) s.append(el('option', { value: v, textContent: t, selected: String(v) === String(deger) }));
+  return s;
+}
+function kutu(deger, etiket, f) {
+  const i = el('input', { type: 'text', inputMode: 'decimal', value: String(deger).replace('.', ','), oninput: () => { f(oku(i.value)); isaretle(true); onizle(); } });
+  i.setAttribute('aria-label', etiket); return i;
+}
+function ciz() {
+  satirlar = []; $('dukkan').value = ayar.dukkan; $('liste').replaceChildren();
+  for (const u of ayar.urunler) {
+    const ad = el('input', { type: 'text', value: u.ad, maxLength: 30, oninput: () => { u.ad = ad.value; isaretle(true); } });
+    ad.setAttribute('aria-label', 'Ürün adı');
+    const gor = el('input', { type: 'checkbox', checked: u.goster, onchange: () => { u.goster = gor.checked; isaretle(true); } });
+    const kart = el('div', { className: 'kart' }, el('div', { className: 'ust' }, ad, el('label', {}, gor, ' Ekranda göster'),
+      el('label', {}, 'Yuvarla ', sec([[1, 'Yok'], [5, '5 TL'], [10, '10 TL'], [50, '50 TL']], u.yuvarla, u.ad + ' yuvarlama', (v) => { u.yuvarla = Number(v); }))));
+    for (const t of ['alis', 'satis']) {
+      const isim = t === 'alis' ? 'Alış' : 'Satış', k = u[t];
+      const s = el('div', { className: 'satir' }, el('b', { textContent: isim }));
+      if (!k) { s.append(el('button', { className: 'ikincil', type: 'button', textContent: isim + ' fiyatı ekle', onclick: () => { u[t] = { kaynak: 'ALTIN', taraf: t, carpan: 1, ekle: 0 }; isaretle(true); ciz(); } })); }
+      else {
+        const kodlar = Object.keys(AD).includes(k.kaynak) ? Object.entries(AD) : [...Object.entries(AD), [k.kaynak, k.kaynak]];
+        const ham = el('span', { className: 'kucuk' }), son = el('span', { className: 'sonuc' });
+        s.append(sec(kodlar, k.kaynak, u.ad + ' ' + isim + ' kaynak', (v) => { k.kaynak = v; }),
+          sec([['alis', 'alış'], ['satis', 'satış']], k.taraf, u.ad + ' ' + isim + ' Harem tarafı', (v) => { k.taraf = v; }), ham,
+          '×', kutu(k.carpan, u.ad + ' ' + isim + ' çarpan', (v) => { k.carpan = v; }), '+', kutu(k.ekle, u.ad + ' ' + isim + ' eklenecek TL', (v) => { k.ekle = v; }), 'TL', son);
+        satirlar.push({ u, t, k, ham, son });
+      }
+      kart.append(s);
+    }
+    $('liste').append(kart);
+  }
+  onizle();
+}
+function onizle() {
+  const f = new Map();
+  for (const s of satirlar) {
+    const h = (kaynak[s.k.kaynak] || {})[s.k.taraf];
+    s.ham.textContent = 'Harem ' + tl(h);
+    const n = h == null ? null : h * s.k.carpan + s.k.ekle;
+    s.deger = n > 0 ? Math.round(Math.trunc(n) / s.u.yuvarla) * s.u.yuvarla : null;
+    f.set(s.u.id + s.t, s.deger);
+  }
+  for (const s of satirlar) {
+    const a = f.get(s.u.id + 'alis'), b = f.get(s.u.id + 'satis'), ters = a != null && b != null && a > b;
+    s.son.textContent = ters ? 'Alış > satış' : tl(s.deger); s.son.className = 'sonuc' + (ters ? ' hata' : '');
+  }
+}
+async function tazele() {
+  if ($('panel').hidden) return;
+  try { const o = await api('/api/onizleme'); kaynak = o.kaynaklar; $('dd').textContent = { canli: 'Harem bağlantısı canlı.', eski: 'Harem verisi güncellenmiyor.', kopuk: 'Harem bağlantısı yok.', bekliyor: 'Harem’e bağlanıyor…' }[o.durum]; onizle(); } catch { $('dd').textContent = 'Sunucuya ulaşılamıyor.'; }
+}
+async function yukle() { ayar = await api('/api/ayar'); goster(true); ciz(); isaretle(false); tazele(); }
+$('giris').onsubmit = async (e) => { e.preventDefault(); $('gh').textContent = ''; try { await api('/api/giris', { sifre: $('sifre').value }); $('sifre').value = ''; await yukle(); } catch (x) { $('gh').textContent = x.message; } };
+$('dukkan').oninput = () => { ayar.dukkan = $('dukkan').value; isaretle(true); };
+$('geri').onclick = async () => { await yukle(); $('mesaj').textContent = ''; };
+$('kaydet').onclick = async () => {
+  try { ayar = await api('/api/ayar', ayar); ciz(); isaretle(false); $('mesaj').className = 'ok'; $('mesaj').textContent = 'Kaydedildi, ekrana yansıdı'; }
+  catch (x) { $('mesaj').className = 'hata'; $('mesaj').textContent = x.message; }
+};
+addEventListener('beforeunload', (e) => { if (degisti) e.preventDefault(); });
+setInterval(tazele, 2000);
+yukle().catch(() => goster(false));
+</script></body></html>
