@@ -23,11 +23,16 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid #3b7d
 <div class="kart"><label>Dükkân adı <input id="dukkan" type="text" maxlength="60"></label></div>
 <div id="liste"></div></div></main>
 <div id="alt" hidden><span id="mesaj" role="status"></span><button class="ikincil" id="geri" disabled>Vazgeç</button><button id="kaydet" disabled>Kaydet</button></div>
+<script src="/motor.js"></script>
+<script src="/harem.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
 const AD = { ALTIN:'Has Altın', KULCEALTIN:'Gram Altın', AYAR22:'22 Ayar', AYAR14:'14 Ayar', CEYREK_YENI:'Yeni Çeyrek', CEYREK_ESKI:'Eski Çeyrek', YARIM_YENI:'Yeni Yarım', YARIM_ESKI:'Eski Yarım', TEK_YENI:'Yeni Tam', TEK_ESKI:'Eski Tam', ATA_YENI:'Yeni Ata', ATA_ESKI:'Eski Ata', ATA5_YENI:'Yeni Ata 5', ATA5_ESKI:'Eski Ata 5', GREMESE_YENI:'Yeni Gremse', GREMESE_ESKI:'Eski Gremse' };
 let ayar = null, kaynak = {}, satirlar = [], degisti = false;
+// Önizleme de ekran gibi Harem'e doğrudan bağlanır.
+const kaynaklar = new Motor.Kaynaklar();
+const harem = Harem.baglan((d, t) => kaynaklar.isle(d, t));
 const tl = (n) => n == null ? '–' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
 function el(t, o, ...c) { const e = Object.assign(document.createElement(t), o); e.append(...c); return e; }
 async function api(yol, veri) {
@@ -90,9 +95,13 @@ function onizle() {
     s.son.textContent = ters ? 'Alış > satış' : tl(s.deger); s.son.className = 'sonuc' + (ters ? ' hata' : '');
   }
 }
-async function tazele() {
+function tazele() {
   if ($('panel').hidden) return;
-  try { const o = await api('/api/onizleme'); kaynak = o.kaynaklar; $('dd').textContent = { canli: 'Harem bağlantısı canlı.', eski: 'Harem verisi güncellenmiyor.', kopuk: 'Harem bağlantısı yok.', bekliyor: 'Harem’e bağlanıyor…' }[o.durum]; onizle(); } catch { $('dd').textContent = 'Sunucuya ulaşılamıyor.'; }
+  kaynak = {};
+  for (const key of Object.keys(kaynaklar.m)) { const [kod, t] = key.split('.'); (kaynak[kod] ||= {})[t] = kaynaklar.al(kod, t); }
+  const eskiMi = !harem.sonVeri || Date.now() - harem.sonVeri > 60000;
+  $('dd').textContent = harem.bagli && !eskiMi ? 'Harem bağlantısı canlı.' : harem.sonVeri ? 'Harem verisi güncellenmiyor.' : 'Harem’e bağlanıyor…';
+  onizle();
 }
 async function yukle() { ayar = await api('/api/ayar'); goster(true); ciz(); isaretle(false); tazele(); }
 $('giris').onsubmit = async (e) => { e.preventDefault(); $('gh').textContent = ''; try { await api('/api/giris', { sifre: $('sifre').value }); $('sifre').value = ''; await yukle(); } catch (x) { $('gh').textContent = x.message; } };

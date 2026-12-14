@@ -1,6 +1,6 @@
 # Akın Kuyumculuk fiyat ekranı
 
-Harem Altın'ın canlı akışını okur, ürün kurallarını uygular ve dükkân ekranına anlık yayınlar.
+Fiyatları ekranın tarayıcısı doğrudan Harem Altın canlı akışından alır (Harem sunucu IP'lerini engelliyor); sunucu yalnızca sayfayı ve panelde girilen kuralları dağıtır.
 
 - **Başlatma:** `baslat.bat` dosyasına çift tıklayın.
 - **Ekran:** http://localhost:3000

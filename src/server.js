@@ -2,33 +2,16 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const ayarlar = require('./ayar');
-const { Kaynaklar, hesapla } = require('./motor');
-const harem = require('./harem');
 
 const PORT = Number(process.env.PORT) || 3000;
 const SIFRE = process.env.PANEL_SIFRE || '';
 const PUBLIC = path.join(__dirname, '..', 'public');
 const SURUM = Date.now().toString(36);
-const KOPUK_MS = 60_000;      // bağlantı bu kadar kopuksa fiyatları gizle
-const ESKI_MS = 60_000;       // veri bu kadar eskiyse uyarı göster
-
+// Fiyatları sunucu değil ekranın tarayıcısı Harem'den alır (Harem sunucu IP'lerini engelliyor).
+// Sunucu yalnızca sayfayı ve fiyat kurallarını dağıtır.
 let ayar = ayarlar.oku();
-const kaynaklar = new Kaynaklar();
-const basla = Date.now();
-let sonBagli = 0, kirli = true;
-const h = harem.baglan((d, t) => { kaynaklar.isle(d, t); kirli = true; });
-
-function durum(simdi) {
-  if (h.bagli) sonBagli = simdi;
-  if (!h.sonVeri) return simdi - basla < 15_000 ? 'bekliyor' : 'kopuk';
-  if (!h.bagli && simdi - sonBagli > KOPUK_MS) return 'kopuk';
-  return !h.bagli && simdi - sonBagli > 10_000 ? 'eski' : simdi - h.sonVeri > ESKI_MS ? 'eski' : 'canli';
-}
 function ekran() {
-  const simdi = Date.now(), d = durum(simdi);
-  const urunler = hesapla(ayar, kaynaklar, simdi).filter((u) => u.goster)
-    .map(({ goster, ters, ...u }) => (d === 'kopuk' ? { ...u, alis: null, satis: null } : u));
-  return { surum: SURUM, dukkan: ayar.dukkan, durum: d, sonVeri: h.sonVeri, urunler };
+  return { surum: SURUM, ayar: { dukkan: ayar.dukkan, urunler: ayar.urunler.filter((u) => u.goster) } };
 }
 
 /* --- panel oturumu --- */
@@ -61,6 +44,7 @@ async function govde(req) {
   try { return JSON.parse(Buffer.concat(p).toString('utf8')); } catch { throw Object.assign(new Error('Geçersiz istek'), { gecersiz: true }); }
 }
 const SAYFA = { '/': 'index.html', '/panel': 'panel.html' };
+const BETIK = { '/motor.js': 'motor.js', '/harem.js': 'harem.js' };
 
 async function yonlendir(req, res) {
   const yol = req.url.split('?')[0];
@@ -68,14 +52,11 @@ async function yonlendir(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(yol === '/panel' ? { 'X-Frame-Options': 'DENY' } : {}) });
     return fs.createReadStream(path.join(PUBLIC, SAYFA[yol])).pipe(res);
   }
-  if (yol === '/saglik') {
-    const t = (n) => (n ? new Date(n).toISOString() : null), simdi = Date.now();
-    return json(res, 200, {
-      durum: durum(simdi), sonVeri: t(h.sonVeri), sonBaglanti: t(h.sonBaglanti), hataSayisi: h.hataSayisi,
-      sonHata: h.sonHata && { ...h.sonHata, zaman: t(h.sonHata.zaman) },
-      kanallar: h.kanallar.map((k) => ({ no: k.no, bagli: k.bagli, sonVeriSn: k.sonVeri ? Math.round((simdi - k.sonVeri) / 1000) : null })),
-    });
+  if (req.method === 'GET' && BETIK[yol]) {
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    return fs.createReadStream(path.join(PUBLIC, BETIK[yol])).pipe(res);
   }
+  if (yol === '/saglik') return json(res, 200, { sunucu: 'calisiyor', bagliEkran: wss.clients.size, not: 'Fiyatları ekranın tarayıcısı Harem’den alır' });
   if (req.method === 'POST' && !ayniSite(req)) return json(res, 403, { hata: 'İzin yok' });
   if (req.method === 'POST' && yol === '/api/giris') {
     if (!SIFRE) return json(res, 503, { hata: 'Panel şifresi tanımlı değil' });
@@ -96,11 +77,6 @@ async function yonlendir(req, res) {
   if (yol.startsWith('/api/')) {
     if (!oturumVar(req)) return json(res, 401, { hata: 'Giriş gerekli' });
     if (req.method === 'GET' && yol === '/api/ayar') return json(res, 200, ayar);
-    if (req.method === 'GET' && yol === '/api/onizleme') {
-      const harita = {};
-      for (const key of kaynaklar.m.keys()) { const [kod, t] = key.split('.'); (harita[kod] ||= {})[t] = kaynaklar.al(kod, t); }
-      return json(res, 200, { durum: durum(Date.now()), kaynaklar: harita, urunler: hesapla(ayar, kaynaklar) });
-    }
     if (req.method === 'POST' && yol === '/api/ayar') {
       ayar = ayarlar.kaydet(await govde(req));
       yayinla();
@@ -119,16 +95,11 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
 wss.on('connection', (c) => { c.on('error', () => {}); c.send(JSON.stringify(ekran())); });
 
-let sonMesaj = '', sonYayin = 0;
+// Kurallar değişince hemen, yoksa 20 sn'de bir (bağlantıyı canlı tutmak için) gönderilir.
 function yayinla() {
-  kirli = false;
-  const e = ekran(), { sonVeri, ...icerik } = e, oz = JSON.stringify(icerik), simdi = Date.now();
-  if (oz === sonMesaj && simdi - sonYayin < 5000) return; // değişmediyse 5 sn'de bir nabız
-  sonMesaj = oz; sonYayin = simdi;
-  const m = JSON.stringify(e);
+  const m = JSON.stringify(ekran());
   for (const c of wss.clients) if (c.readyState === 1 && c.bufferedAmount < 1e6) c.send(m);
 }
-let tik = 0;
-setInterval(() => { if (kirli || ++tik % 4 === 0) yayinla(); }, 250);
+setInterval(yayinla, 20_000).unref();
 
 server.listen(PORT, () => console.log(`Ekran: http://localhost:${PORT}  Panel: http://localhost:${PORT}/panel`));

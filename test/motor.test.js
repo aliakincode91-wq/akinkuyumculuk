@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert');
-const { Kaynaklar, hesapla, sayi, ONAY_MS } = require('../src/motor');
+const { Kaynaklar, hesapla, sayi, ONAY_MS } = require('../public/motor');
 const { dogrula } = require('../src/ayar');
 const varsayilan = require('../src/varsayilan');
 
@@ -44,4 +44,27 @@ test('ayar doğrulama', () => {
   assert.throws(() => dogrula(a), /çarpan/);
   const b = varsayilan(); b.urunler[0].yuvarla = 0;
   assert.throws(() => dogrula(b), /yuvarlama/);
+});
+
+const { coz, baglan } = require('../public/harem');
+test('Harem çerçeveleri çözülür', () => {
+  assert.equal(coz('0{"sid":"x"}').tur, 'ac');
+  assert.equal(coz('2').tur, 'ping');
+  assert.equal(coz('40{"sid":"y"}').tur, 'bagli');
+  const f = coz('42["price_changed",{"meta":{"time":1},"data":{"ALTIN":{"alis":"1.5"}}}]');
+  assert.equal(f.tur, 'fiyat'); assert.equal(f.veri.data.ALTIN.alis, '1.5');
+  assert.equal(coz('42["baska",{}]').tur, 'diger');
+  assert.equal(coz('42[bozuk').tur, 'diger');
+});
+test('gerçek Harem akışı: veri gelir, kesilen kanal geri bağlanır', { skip: !process.env.CANLI_TEST, timeout: 30000 }, async () => {
+  let n = 0;
+  const h = baglan(() => n++, require('ws'));
+  await new Promise((r) => setTimeout(r, 5000));
+  assert.ok(n > 0, 'veri gelmedi');
+  h.kanallar[0].ws.close();
+  n = 0;
+  await new Promise((r) => setTimeout(r, 4000));
+  assert.ok(n > 0, 'kesintide veri durdu');
+  assert.ok(h.kanallar[0].bagli, 'kanal geri bağlanmadı');
+  h.kapat();
 });

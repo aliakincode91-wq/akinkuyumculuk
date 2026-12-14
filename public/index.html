@@ -36,13 +36,21 @@ td span.yukari{background:#17703a;transition:none}td span.asagi{background:#9b23
 <header><h1 id="dukkan">&nbsp;</h1><div class="sag"><div id="saat"></div><div id="durum">Bağlanıyor…</div></div></header>
 <div id="uyari"></div>
 <main><section id="sol"></section><section id="sagt"></section></main>
+<script src="/motor.js"></script>
+<script src="/harem.js"></script>
 <script>
 (function () {
-  var surum = null, yapi = '', hucre = {}, eski = {}, ws = null, sonMesaj = 0, sunucuDurum = 'bekliyor', sonVeri = 0, deneme = 0, baslangic = Date.now();
+  var surum = null, ayar = null, yapi = '', hucre = {}, eski = {}, ws = null, deneme = 0, sonSunucu = 0;
+  var baslangic = Date.now(), sonBagli = 0, kirli = true;
+  var kaynaklar = new Motor.Kaynaklar();
+  // Fiyatları ekranın tarayıcısı doğrudan Harem'den alır.
+  var harem = Harem.baglan(function (data, t) { kaynaklar.isle(data, t); kirli = true; });
+
   function $(id) { return document.getElementById(id); }
   function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
   function bicim(n) { return n == null ? '–' : String(n).replace(/\B(?=(\d{3})+$)/g, '.'); }
   function iki(n) { return n < 10 ? '0' + n : '' + n; }
+  function saat(t, sn) { var d = new Date(t); return iki(d.getHours()) + ':' + iki(d.getMinutes()) + (sn ? ':' + iki(d.getSeconds()) : ''); }
   function kur(list) {
     hucre = {}; eski = {};
     ['ana', 'ziynet'].forEach(function (g, i) {
@@ -55,7 +63,7 @@ td span.yukari{background:#17703a;transition:none}td span.asagi{background:#9b23
         var r = el('tr'); r.appendChild(el('td', 'ad', u.ad));
         ['alis', 'satis'].forEach(function (t) {
           var td = el('td'), sp = el('span'); td.appendChild(sp); r.appendChild(td);
-          if (u[t + 'Var']) hucre[u.id + t] = sp;
+          if (u[t]) hucre[u.id + t] = sp;
         });
         tb.appendChild(r);
       });
@@ -71,40 +79,58 @@ td span.yukari{background:#17703a;transition:none}td span.asagi{background:#9b23
       setTimeout(function () { sp.className = ''; }, 700);
     }
   }
-  function isle(d) {
-    if (surum && surum !== d.surum) { location.reload(); return; }
-    surum = d.surum; sunucuDurum = d.durum; sonVeri = d.sonVeri;
-    $('dukkan').textContent = d.dukkan;
-    var y = d.urunler.map(function (u) { return [u.id, u.ad, u.grup, u.alisVar, u.satisVar].join('|'); }).join(';');
-    if (y !== yapi) { yapi = y; kur(d.urunler); }
-    d.urunler.forEach(function (u) { yaz(u.id + 'alis', u.alis); yaz(u.id + 'satis', u.satis); });
+  function kurallar(a) {
+    ayar = a; kirli = true;
+    $('dukkan').textContent = a.dukkan;
+    var y = a.urunler.map(function (u) { return [u.id, u.ad, u.grup, !!u.alis, !!u.satis].join('|'); }).join(';');
+    if (y !== yapi) { yapi = y; kur(a.urunler); }
   }
-  function baglan() {
+  function durum(simdi) {
+    if (harem.bagli) sonBagli = simdi;
+    if (!harem.sonVeri) return simdi - baslangic < 15000 ? 'bekliyor' : 'kopuk';
+    if (!harem.bagli && simdi - sonBagli > 60000) return 'kopuk';
+    if (!harem.bagli && simdi - sonBagli > 10000) return 'eski';
+    return simdi - harem.sonVeri > 60000 ? 'eski' : 'canli';
+  }
+
+  // Sunucu yalnızca kuralları gönderir; sunucuya ulaşılamazsa son kurallarla devam edilir.
+  function sunucu() {
     var w; try { w = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch (e) { tekrar(); return; }
     ws = w;
     w.onmessage = function (e) {
       if (w !== ws) return;
       var d; try { d = JSON.parse(e.data); } catch (x) { return; }
-      sonMesaj = Date.now(); deneme = 0; isle(d);
+      if (surum && surum !== d.surum) { location.reload(); return; }
+      surum = d.surum; sonSunucu = Date.now(); deneme = 0;
+      kurallar(d.ayar);
+      try { localStorage.setItem('kurallar', JSON.stringify(d.ayar)); } catch (x) {}
     };
     w.onclose = function () { if (w === ws) { ws = null; tekrar(); } };
   }
-  function tekrar() { deneme++; setTimeout(baglan, Math.min(1000 * deneme, 10000)); }
-  function saat(t, sn) { var d = new Date(t); return iki(d.getHours()) + ':' + iki(d.getMinutes()) + (sn ? ':' + iki(d.getSeconds()) : ''); }
+  function tekrar() { deneme++; setTimeout(sunucu, Math.min(1000 * deneme, 10000)); }
+
+  var sonCizim = 0;
   setInterval(function () {
-    var simdi = Date.now(), sessiz = simdi - (sonMesaj || baslangic);
-    $('saat').textContent = saat(simdi, true);
-    // Sunucu 5 sn'de bir nabız yollar; 15 sn sessizlik = ölü bağlantı.
-    if (ws && sessiz > 15000 && (!ws.denetim || simdi - ws.denetim > 15000)) { if (ws.denetim) { var w = ws; ws = null; w.onclose = null; w.close(); tekrar(); } else ws.denetim = simdi; }
-    var d = sessiz > 60000 ? 'kopuk' : sessiz > 15000 ? 'eski' : sonMesaj ? sunucuDurum : 'bekliyor';
-    if (d === 'kopuk') for (var k in hucre) yaz(k, null);
-    var s = sonVeri ? 'Son güncelleme ' + saat(sonVeri, true) : '';
+    var simdi = Date.now();
+    // Sunucu 20 sn'de bir nabız yollar; 50 sn sessizlik = ölü bağlantı.
+    if (ws && sonSunucu && simdi - sonSunucu > 50000) { var w = ws; ws = null; w.onclose = null; try { w.close(); } catch (x) {} sonSunucu = simdi; tekrar(); }
+    if (!ayar || (!kirli && simdi - sonCizim < 1000)) return;
+    kirli = false; sonCizim = simdi;
+    var d = durum(simdi), liste = Motor.hesapla(ayar, kaynaklar, simdi);
+    for (var i = 0; i < liste.length; i++) {
+      var u = liste[i], bos = d === 'kopuk';
+      yaz(u.id + 'alis', bos ? null : u.alis); yaz(u.id + 'satis', bos ? null : u.satis);
+    }
+    var s = harem.sonVeri ? 'Son güncelleme ' + saat(harem.sonVeri, true) : '';
     $('durum').className = d;
     $('durum').textContent = d === 'canli' ? '● Canlı' : d === 'bekliyor' ? 'Bağlanıyor…' : s;
-    var u = $('uyari'); u.className = d;
-    u.style.display = d === 'eski' || d === 'kopuk' ? 'block' : 'none';
-    u.textContent = d === 'kopuk' ? 'Fiyat bağlantısı yok, lütfen fiyatı kasadan sorunuz' : 'Fiyatlar güncellenmiyor. ' + s;
-  }, 500);
-  baglan();
+    var uy = $('uyari'); uy.className = d;
+    uy.style.display = d === 'eski' || d === 'kopuk' ? 'block' : 'none';
+    uy.textContent = d === 'kopuk' ? 'Fiyat bağlantısı yok, lütfen fiyatı kasadan sorunuz' : 'Fiyatlar güncellenmiyor. ' + s;
+  }, 250);
+  setInterval(function () { $('saat').textContent = saat(Date.now(), true); }, 500);
+
+  try { var k = JSON.parse(localStorage.getItem('kurallar')); if (k && k.urunler) kurallar(k); } catch (x) {}
+  sunucu();
 })();
 </script></body></html>
