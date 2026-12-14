@@ -10,7 +10,7 @@ const SIFRE = process.env.PANEL_SIFRE || '';
 const PUBLIC = path.join(__dirname, '..', 'public');
 const SURUM = Date.now().toString(36);
 const KOPUK_MS = 60_000;      // bağlantı bu kadar kopuksa fiyatları gizle
-const ESKI_MS = 2 * 60_000;   // veri bu kadar eskiyse uyarı göster
+const ESKI_MS = 60_000;       // veri bu kadar eskiyse uyarı göster
 
 let ayar = ayarlar.oku();
 const kaynaklar = new Kaynaklar();
@@ -68,7 +68,14 @@ async function yonlendir(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(yol === '/panel' ? { 'X-Frame-Options': 'DENY' } : {}) });
     return fs.createReadStream(path.join(PUBLIC, SAYFA[yol])).pipe(res);
   }
-  if (yol === '/saglik') return json(res, 200, { durum: durum(Date.now()), sonVeri: h.sonVeri });
+  if (yol === '/saglik') {
+    const t = (n) => (n ? new Date(n).toISOString() : null), simdi = Date.now();
+    return json(res, 200, {
+      durum: durum(simdi), sonVeri: t(h.sonVeri), sonBaglanti: t(h.sonBaglanti), hataSayisi: h.hataSayisi,
+      sonHata: h.sonHata && { ...h.sonHata, zaman: t(h.sonHata.zaman) },
+      kanallar: h.kanallar.map((k) => ({ no: k.no, bagli: k.bagli, sonVeriSn: k.sonVeri ? Math.round((simdi - k.sonVeri) / 1000) : null })),
+    });
+  }
   if (req.method === 'POST' && !ayniSite(req)) return json(res, 403, { hata: 'İzin yok' });
   if (req.method === 'POST' && yol === '/api/giris') {
     if (!SIFRE) return json(res, 503, { hata: 'Panel şifresi tanımlı değil' });
